@@ -25,6 +25,12 @@ from sklearn.tree import DecisionTreeClassifier
 
 from natality_schema import FIELDS
 
+import os
+
+# בענן של Streamlit (הקוד נמצא תחת /mount/src) יש כ-1GB זיכרון, אז עובדים על ליבה אחת ובמודלים קטנים יותר
+IS_CLOUD = os.path.exists("/mount/src")
+N_JOBS = 1 if IS_CLOUD else -1
+
 
 # ---------------------------------------------------------------------------
 # עיבוד מקדים (Preprocessing)
@@ -94,11 +100,11 @@ MODELS: dict[str, dict] = {
     ),
     "Random Forest": dict(
         build=lambda p, bal: RandomForestClassifier(n_estimators=p["n_estimators"], max_depth=p["max_depth"],
-                                                    min_samples_leaf=50, n_jobs=-1, random_state=0,
+                                                    min_samples_leaf=50, n_jobs=N_JOBS, random_state=0,
                                                     class_weight="balanced_subsample" if bal else None),
-        params={"n_estimators": ("מספר עצים", "select", [50, 100, 200, 400], 100,
+        params={"n_estimators": ("מספר עצים", "select", [50, 100, 200] if IS_CLOUD else [50, 100, 200, 400], 100,
                                  "כמה עצים מצביעים יחד. יותר עצים = יציב יותר, אבל איטי יותר."),
-                "max_depth": ("עומק מקסימלי לכל עץ", "slider", (2, 25), 10, "עומק כל עץ ביער.")},
+                "max_depth": ("עומק מקסימלי לכל עץ", "slider", (2, 15 if IS_CLOUD else 25), 10, "עומק כל עץ ביער.")},
         family="מודל מבוסס עצים (Ensemble: Bagging)",
         how="""בונים **הרבה עצים**, וכל אחד רואה מדגם אקראי אחר של הנשים ותת-קבוצה אקראית של המשתנים.
 התחזית הסופית היא **ממוצע** של כל העצים. כל עץ לבד טועה, אבל הטעויות שלהם שונות ו'מתקזזות'.
@@ -122,7 +128,7 @@ MODELS: dict[str, dict] = {
         cons="הרבה היפר-פרמטרים, יכול לעשות Overfitting אם לא מכווננים. קשה להסביר בלי כלים כמו SHAP.",
     ),
     "K שכנים קרובים (KNN)": dict(
-        build=lambda p, bal: KNeighborsClassifier(n_neighbors=p["n_neighbors"], n_jobs=-1),
+        build=lambda p, bal: KNeighborsClassifier(n_neighbors=p["n_neighbors"], n_jobs=N_JOBS),
         params={"n_neighbors": ("מספר שכנים (K)", "select", [5, 25, 51, 101, 201], 51,
                                 "בכמה נשים דומות מסתכלים. K קטן = רגיש לרעש, K גדול = 'מחליק' יותר.")},
         family="מודל מבוסס מרחק",

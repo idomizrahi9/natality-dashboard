@@ -104,7 +104,8 @@ with st.sidebar:
         path = st.text_input("נתיב מלא לקובץ Parquet", "")
     else:
         path = str(HERE / path)
-    max_rows = st.select_slider("כמה שורות לטעון", [50_000, 100_000, 300_000, 1_000_000, 4_000_000], 300_000,
+    max_rows = st.select_slider("כמה שורות לטעון", [50_000, 100_000, 300_000] if mz.IS_CLOUD else
+                                [50_000, 100_000, 300_000, 1_000_000, 4_000_000], 300_000,
                                 help="הקובץ המלא כבד. מדגם אקראי של כמה מאות אלפים מספיק כמעט לכל ניתוח.")
     target = st.radio("משתנה מטרה", list(TARGETS), format_func=lambda t: TARGETS[t]["he"])
     singletons = st.checkbox("רק לידות של עובר יחיד", value=False,
@@ -361,10 +362,12 @@ def train_one(model_name, params, balance, n_train, test_size):
     p_te = pipe.predict_proba(Xte)[:, 1]
     p_tr = pipe.predict_proba(Xtr.iloc[:20_000])[:, 1]
     run_name = f"{model_name}" + (" ⚖️" if balance else "") + (" (" + ", ".join(f"{k}={v}" for k, v in params.items()) + ")" if params else "")
+    while len(st.session_state.runs) >= (10 if mz.IS_CLOUD else 30):  # שומרים רק את האימונים האחרונים (חוסך זיכרון)
+        st.session_state.runs.pop(next(iter(st.session_state.runs)))
     st.session_state.runs[run_name] = dict(
         model=model_name, params=params, balance=balance, pipe=pipe, proba=p_te, y=yte.values,
         auc_train=roc_auc_score(ytr.iloc[:20_000], p_tr), fit_s=fit_s, target=target, feats=tuple(feats),
-        Xte=Xte, n_train=len(Xtr))
+        Xte=Xte.iloc[:6000], n_train=len(Xtr))
     return run_name
 
 
@@ -379,7 +382,8 @@ with tabs[2]:
         balance = st.checkbox("איזון מחלקות (class_weight='balanced')", value=False,
                               help="נותן משקל גבוה יותר לכל לידה מוקדמת באימון, כדי שהמודל לא 'יוותר' עליהן.",
                               disabled=model_name in ("Dummy (מודל 'טיפש')", "Naive Bayes", "K שכנים קרובים (KNN)", "רשת נוירונים (MLP)"))
-        n_train = st.select_slider("גודל סט האימון", [10_000, 30_000, 60_000, 100_000, 200_000], 60_000)
+        n_train = st.select_slider("גודל סט האימון", [10_000, 30_000, 60_000] if mz.IS_CLOUD else
+                                   [10_000, 30_000, 60_000, 100_000, 200_000], 30_000 if mz.IS_CLOUD else 60_000)
         test_size = st.select_slider("אחוז לבדיקה (Test)", [0.2, 0.25, 0.3], 0.25, format_func=lambda v: f"{v:.0%}")
         if st.button("🚀 אמן מודל", type="primary", width="stretch"):
             with st.spinner("מאמן..."):
@@ -460,7 +464,7 @@ def perm_imp(run_name: str, n: int = 6000):
     if "perm" in r:
         return r["perm"]
     X, y = r["Xte"].iloc[:n], r["y"][:n]
-    res = permutation_importance(r["pipe"], X, y, scoring="roc_auc", n_repeats=4, random_state=0, n_jobs=-1)
+    res = permutation_importance(r["pipe"], X, y, scoring="roc_auc", n_repeats=4, random_state=0, n_jobs=mz.N_JOBS)
     out = pd.DataFrame({"משתנה": [("⚠️ " if FIELDS[c]["timing"] == "late" else "") + FIELDS[c]["he"] for c in X.columns],
                         "ירידה ב-AUC": res.importances_mean, "סטיית תקן": res.importances_std,
                         "מתי ידוע": ["ידוע רק מאוחר (דליפה)" if FIELDS[c]["timing"] == "late" else "ידוע בטרימסטר 1"
@@ -478,7 +482,7 @@ with tabs[3]:
             for i, name in enumerate(mz.MODELS):
                 defaults = {p: v[3] for p, v in mz.MODELS[name]["params"].items()}
                 prog.progress(i / len(mz.MODELS), text=f"מאמן {name}...")
-                train_one(name, defaults, False, 60_000, 0.25)
+                train_one(name, defaults, False, 30_000 if mz.IS_CLOUD else 60_000, 0.25)
             prog.progress(1.0, text="סיימנו!")
         if st.button("🗑️ נקה את כל האימונים", width="stretch"):
             st.session_state.runs = {}
@@ -594,7 +598,9 @@ with tabs[4]:
     c1, c2 = st.columns([1, 2])
     with c1:
         fast = st.toggle("גרסה מהירה (כ-4 דקות)", value=True, help="הגרסה המלאה לוקחת כ-15-25 דקות, ועדיף להריץ אותה מהטרמינל.")
-        if st.button("▶️ הרץ ניתוח עכשיו", type="primary", width="stretch"):
+        if mz.IS_CLOUD:
+            st.info("באתר האינטרנט אין מספיק זיכרון להרצת הניתוח המלא. מריצים אותו במחשב ומעלים את auto_report.html ל-GitHub.")
+        if st.button("▶️ הרץ ניתוח עכשיו", type="primary", width="stretch", disabled=mz.IS_CLOUD):
             cmd = [sys.executable, str(HERE / "auto_analysis.py"), "--data", path] + (["--fast"] if fast else [])
             with st.spinner("מריץ... אפשר לעקוב אחרי ההתקדמות בטרמינל"):
                 proc = subprocess.run(cmd, cwd=HERE, capture_output=True, text=True)
